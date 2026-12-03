@@ -247,15 +247,20 @@ function staffResponseTouch(evt, result) {
     const row = mapCallRow(evt);
     const inbound = /^(incoming|inbound)$/i.test(String(row.direction || ''));
     const parts = row.participants || {};
-    const phone = String((inbound ? parts.from : parts.to) || '').trim();
-    if (!phone) return null;
+    const preferred = String((inbound ? parts.from : parts.to) || '').trim();
+    const externals = Array.isArray(parts.external) ? parts.external.map((p) => String(p || '').trim()).filter(Boolean) : [];
+    const workspace = Array.isArray(parts.workspace) ? parts.workspace.map((p) => String(p || '').trim()).filter(Boolean) : [];
+    // Quo often leaves from/to/external empty and lists firm + client under workspace.
+    const phones = [...new Set([preferred, ...externals, ...workspace].filter(Boolean))];
+    if (!phones.length) return null;
     return {
       recordType: 'call',
       timestamp: row.completed_at || row.answered_at || row.created_at || new Date().toISOString(),
       direction: row.direction || '',
       status: row.status || '',
       aiHandled: row.ai_handled ? 'ai-agent' : null,
-      phone,
+      phone: phones[0],
+      phones,
     };
   }
   return null;

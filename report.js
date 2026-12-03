@@ -2325,6 +2325,31 @@ async function listOpenNeedsResponseRows(cfg) {
  * Touches that can clear an open item, keyed by phone last-10.
  * Starts from the morning window, then adds the Quo ledger back to the oldest open row.
  */
+/**
+ * Every distinct phone on a Quo participants blob.
+ * Newer Quo payloads often leave from/to/external empty and put both the firm
+ * line and the client number under `workspace` — clearance must still index
+ * the client last-10 so returned calls clear Needs Response.
+ */
+function phonesFromQuoParticipants(parts) {
+  const out = [];
+  const seen = new Set();
+  const add = (raw) => {
+    const s = String(raw || '').trim();
+    if (!s) return;
+    const key = last10Digits(s);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(s);
+  };
+  if (!parts || typeof parts !== 'object') return out;
+  add(parts.from);
+  add(parts.to);
+  for (const e of Array.isArray(parts.external) ? parts.external : []) add(e);
+  for (const w of Array.isArray(parts.workspace) ? parts.workspace : []) add(w);
+  return out;
+}
+
 async function clearanceMapForOpenRows(openRows, byPhoneTouch, nowIso) {
   /** @type {Map<string, object[]>} */
   const clearanceMap = new Map();
@@ -2343,23 +2368,22 @@ async function clearanceMapForOpenRows(openRows, byPhoneTouch, nowIso) {
     ]);
     for (const row of ledgerCalls) {
       const parts = row.participants && typeof row.participants === 'object' ? row.participants : {};
-      const externals = Array.isArray(parts.external) ? parts.external : [];
-      const inbound = isIncomingDirection(row.direction);
-      const phone = String(
-        inbound ? parts.from || externals[0] || '' : parts.to || externals[0] || ''
-      ).trim();
-      const key = last10Digits(phone);
-      if (!key) continue;
-      if (!clearanceMap.has(key)) clearanceMap.set(key, []);
-      clearanceMap.get(key).push({
+      const phones = phonesFromQuoParticipants(parts);
+      if (!phones.length) continue;
+      const touch = {
         recordType: 'call',
         timestamp:
           isoTs(row.completed_at) || isoTs(row.answered_at) || isoTs(row.created_at) || '',
         direction: row.direction || '',
         status: row.status || '',
         aiHandled: row.ai_handled ? 'ai-agent' : null,
-        phone,
-      });
+      };
+      for (const phone of phones) {
+        const key = last10Digits(phone);
+        if (!key) continue;
+        if (!clearanceMap.has(key)) clearanceMap.set(key, []);
+        clearanceMap.get(key).push({ ...touch, phone });
+      }
     }
     for (const row of ledgerMsgs) {
       const payload = row.payload_json && typeof row.payload_json === 'object' ? row.payload_json : {};
@@ -2515,7 +2539,15 @@ async function resolveRespondedNeedsResponse(byPhoneTouch = new Map()) {
  * Same rules as the sweep (outbound SMS any time after detected_at; call needs the 2-minute grace).
  */
 async function clearNeedsResponseForTouch(touch) {
-  if (!touch?.phone || !touch?.timestamp) return 0;
+  if (!touch?.timestamp) return 0;
+  const phoneList = [
+    ...new Set(
+      (Array.isArray(touch.phones) && touch.phones.length ? touch.phones : [touch.phone])
+        .map((p) => String(p || '').trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (!phoneList.length) return 0;
   if (touch.recordType === 'sms') {
     if (isIncomingDirection(touch.direction)) return 0;
   } else if (touch.recordType === 'call') {
@@ -2523,35 +2555,40 @@ async function clearNeedsResponseForTouch(touch) {
   } else {
     return 0;
   }
-  const phoneKey = last10Digits(touch.phone);
-  if (!phoneKey) return 0;
+  const phoneKeys = phoneList.map((p) => last10Digits(p)).filter(Boolean);
+  if (!phoneKeys.length) return 0;
   const cfg = caseTrackerWriteConfig();
   if (!cfg) return 0;
   const openRows = await listOpenNeedsResponseRows(cfg);
-  const caseNumbers =
-    touch.recordType === 'call'
-      ? (await fetchCasePhoneIndex(cfg)).casesByPhone.get(phoneKey) || new Set()
-      : new Set();
+  const { casesByPhone } = touch.recordType === 'call' ? await fetchCasePhoneIndex(cfg) : { casesByPhone: new Map() };
+  const caseNumbers = new Set();
+  for (const key of phoneKeys) {
+    for (const cn of casesByPhone.get(key) || []) caseNumbers.add(cn);
+  }
   const now = new Date().toISOString();
   const resolveIds = [];
+  const seen = new Set();
   for (const row of openRows) {
+    if (seen.has(row.id)) continue;
     const rowKey = phoneKeyFromNeedsEventKey(row.event_key) || last10Digits(row.phone) || '';
-    const samePhone = rowKey === phoneKey;
+    const samePhone = phoneKeys.includes(rowKey);
     const sameCase =
       touch.recordType === 'call' &&
       row.case_number &&
       caseNumbers.has(String(row.case_number).trim());
     if (!samePhone && !sameCase) continue;
+    const touchForRow = { ...touch, phone: phoneList[0] };
     if (samePhone) {
-      if (!hasStaffResponseSince([touch], row.detected_at)) continue;
-    } else if (!isConnectedReturnCall(touch, row.detected_at)) {
+      if (!hasStaffResponseSince([touchForRow], row.detected_at)) continue;
+    } else if (!isConnectedReturnCall(touchForRow, row.detected_at)) {
       continue;
     }
+    seen.add(row.id);
     resolveIds.push(row.id);
   }
   if (!resolveIds.length) return 0;
   await patchNeedsResponseResolved(cfg, resolveIds, now);
-  console.log(`  Needs response: live-cleared ${resolveIds.length} for ${phoneKey}.`);
+  console.log(`  Needs response: live-cleared ${resolveIds.length} for ${phoneKeys.join(',')}.`);
   return resolveIds.length;
 }
 
@@ -7309,6 +7346,7 @@ module.exports = {
   runMissedClientCallReport,
   runNeedsResponseClearSweep,
   clearNeedsResponseForTouch,
+  phonesFromQuoParticipants,
   runReviewIntelligenceReport,
   runClientLanguageReport,
   runIntakeMarketingReport,
