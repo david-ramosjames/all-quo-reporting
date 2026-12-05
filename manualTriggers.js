@@ -14,6 +14,7 @@ const { listWorkspaceUserNames } = require('./fetch_calls');
 const quoSend = require('./quoSend');
 const slackEvents = require('./slackEvents');
 const quoWebhooks = require('./quoWebhooks');
+const casepathReview = require('./casepathReview');
 
 /**
  * @typedef {'daily' | 'weekly' | 'monthly' | 'missed' | 'review' | 'language' | 'marketing' | 'callstats' | 'handlers' | 'grading'} JobId
@@ -932,6 +933,36 @@ function startManualTriggerServer(opts) {
           startedAt: state.startedAt,
           finishedAt: state.finishedAt,
         });
+        return;
+      }
+
+      // CasePath 5★ ratings → mint review link + Slack approve card (no auto-send).
+      if (req.method === 'POST' && path === '/api/casepath-five-star') {
+        if (!casepathReview.secretMatches(req.headers.authorization)) {
+          sendJson(res, 401, { error: 'Unauthorized.' });
+          return;
+        }
+        let body;
+        try {
+          body = await parseJsonBody(req);
+        } catch {
+          sendJson(res, 400, { error: 'Invalid JSON body' });
+          return;
+        }
+        try {
+          const result = await casepathReview.queueCasePathFiveStarReview({
+            caseNumber: body.caseNumber || body.case_number,
+            clientName: body.clientName || body.client_name,
+            clientPhone: body.clientPhone || body.client_phone || body.phone,
+            pagePath: body.pagePath || body.page_path,
+            pageLabel: body.pageLabel || body.page_label,
+            stars: body.stars,
+          });
+          sendJson(res, result.ok ? 200 : 400, result);
+        } catch (err) {
+          console.warn('casepath-five-star', err.message);
+          sendJson(res, 500, { ok: false, error: 'queue_failed' });
+        }
         return;
       }
 
