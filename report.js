@@ -28,6 +28,7 @@ const pg = require('./pgStore');
 const reviewRequests = require('./reviewRequests');
 const quoSend = require('./quoSend');
 const { aggregateLanguages, detectLanguage } = require('./languageDetect');
+const { resolveClientLanguage, languageToStore, languageFromDetection } = require('./reviewLanguage');
 const { isObviousNoActionSms, isAutoReplyOutboundSms } = require('./smsHelpers');
 const {
   getLeadPipelineText,
@@ -4968,7 +4969,7 @@ function buildReviewCandidateMessage(o, idx, opts = {}) {
     : '';
   const bucketTag = o.bucket === 'disbursement' ? '💰 Disbursement/closure' : '🟢 Ongoing case';
   const text =
-    `*${idx + 1}. ${name}*  ·  ${caseCell}  ·  ${bucketTag}\n` +
+    `*${idx + 1}. ${name}*  ·  ${caseCell}  ·  ${bucketTag}${o.language === 'es' ? '  ·  🌐 Spanish' : ''}\n` +
     belowBarLine +
     `Score: *${o.review_score}/100*   ·   Confidence: ${reviewConfidenceEmoji(o.confidence)} *${o.confidence}*\n` +
     `*Why they were selected:*\n${reasons || '• Positive signals across recent conversations.'}` +
@@ -5082,6 +5083,12 @@ async function runReviewIntelligenceReport() {
         clientName: displayClientName(clientKey),
         caseId: extractTrailingCaseDigitsFromClientKey(clientKey) || '',
         phone: (items.find((i) => i.phone)?.phone || '').trim(),
+        // Fallback only: used when Case Tracker has no primary language for this case.
+        detectedLanguage: languageFromDetection(
+          aggregateLanguages(
+            items.filter((i) => i.recordType !== 'sms').map((i) => i.transcript).filter((t) => t && String(t).trim())
+          )
+        ),
         ...review,
       });
     } else if (!review.qualified || review.disqualifiers.length) {
@@ -5165,6 +5172,9 @@ async function runReviewIntelligenceReport() {
 
     if (requestsOn && surfaced.has(o)) {
       try {
+        // Review text + page go out in the client's primary language (Case Tracker first).
+        const langResult = await resolveClientLanguage({ caseNumber: o.caseId, detected: o.detectedLanguage });
+        o.language = langResult.language;
         const rr = await reviewRequests.createReviewRequest({
           firmId: firmCtx().id,
           caseId: o.caseId,
@@ -5173,6 +5183,7 @@ async function runReviewIntelligenceReport() {
           clientPhone: o.phone,
           source: 'review_intelligence',
           reviewOpportunityId: oppId,
+          language: languageToStore(langResult),
         });
         if (rr && rr.token) {
           o.reviewToken = rr.token;

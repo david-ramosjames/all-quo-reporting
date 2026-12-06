@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const reviewRequests = require('./reviewRequests');
 const firmStore = require('./firmStore');
 const quoSend = require('./quoSend');
+const { localizeConfig } = require('./reviewLanding');
 const { postSlackMessage, updateSlackMessage } = require('./slack');
 
 /**
@@ -134,11 +135,14 @@ async function sendReviewDestination({ channel, messageTs, approvedBy, destinati
     // Branded → the landing page; a platform → the tracked redirect route.
     const linkPath = dest.platform ? `/r/${req.token}/${dest.platform}` : `/r/${req.token}`;
     const link = base ? `${base}${linkPath}` : linkPath;
+    // Text the client in their primary language (Spanish or English).
+    const language = await reviewRequests.ensureLanguage(req);
     const text = quoSend.buildReviewSmsText({
       firstName: req.client_first_name,
       firmName: firm.firm_name,
       link,
-      template: cfg.smsTemplate,
+      language,
+      template: localizeConfig(cfg, language).smsTemplate,
     });
     await quoSend.sendSms({ to: req.client_phone, content: text, apiKey: fctx.quoApiKey, from: fctx.quoSendFrom });
     await reviewRequests.markSent(req.id, destination);

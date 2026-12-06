@@ -69,21 +69,33 @@ function exportedToE164(raw) {
   return toE164(raw);
 }
 
+const DEFAULT_REVIEW_SMS_EN =
+  'Hi {first}, thank you for trusting {firm}. If we made a difference, a quick Google review would mean a lot: {link}';
+const DEFAULT_REVIEW_SMS_ES =
+  'Hola {first}, gracias por confiar en {firm}. Si marcamos la diferencia, una reseña rápida en Google significaría mucho para nosotros: {link}';
+
 /**
  * Builds the SMS body from a template. Tokens: {first} {firm} {link}.
  * Default keeps it short, warm, and clearly from the firm.
+ * `language` 'es' uses the Spanish default (REVIEW_SMS_TEMPLATE_ES to override);
+ * pass the matching `template` (e.g. the firm's smsTemplateEs) to customize.
  */
-function buildReviewSmsText({ firstName, firmName, link, template }) {
+function buildReviewSmsText({ firstName, firmName, link, template, language }) {
+  const spanish = String(language || '').trim().toLowerCase() === 'es';
   const tmpl =
     (template && String(template).trim()) ||
-    process.env.REVIEW_SMS_TEMPLATE ||
-    'Hi {first}, thank you for trusting {firm}. If we made a difference, a quick Google review would mean a lot: {link}';
+    (spanish
+      ? process.env.REVIEW_SMS_TEMPLATE_ES || DEFAULT_REVIEW_SMS_ES
+      : process.env.REVIEW_SMS_TEMPLATE || DEFAULT_REVIEW_SMS_EN);
   const cleanLink = String(link || '').trim();
-  const body = tmpl
-    .replace(/\{first\}/g, (firstName || 'there').trim() || 'there')
-    .replace(/\{firm\}/g, (firmName || 'our firm').trim())
-    .replace(/\{link\}/g, cleanLink)
-    .trim();
+  const first = String(firstName || '').trim();
+  let body = tmpl
+    // No name on file: English says "Hi there"; Spanish just drops it ("Hola, gracias…").
+    .replace(/\{first\}/g, first || (spanish ? '' : 'there'))
+    .replace(/\{firm\}/g, (firmName || (spanish ? 'nuestro bufete' : 'our firm')).trim())
+    .replace(/\{link\}/g, cleanLink);
+  if (spanish && !first) body = body.replace(/[ \t]+([,.!?;:])/g, '$1').replace(/[ \t]{2,}/g, ' ');
+  body = body.trim();
   // Safety net: a review text with no link is useless. If the template has no
   // {link} token (e.g. it was edited out in the admin), append the link so the
   // client always gets a way to leave the review.

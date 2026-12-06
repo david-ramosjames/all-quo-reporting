@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { DateTime } = require('luxon');
 const db = require('./reviewDb');
 const pg = require('./pgStore');
+const { normalizeLanguage, resolveClientLanguage, languageToStore } = require('./reviewLanguage');
 
 /**
  * review_requests + review_request_events — trackable review links and their
@@ -32,6 +33,8 @@ const REQUEST_HEADER = [
   'text_clicked_at', 'last_text_clicked_at', 'text_click_count',
   'call_clicked_at', 'last_call_clicked_at', 'call_click_count',
   'review_destination', 'created_at', 'updated_at',
+  // Appended last so existing sheets keep their column alignment.
+  'language',
 ];
 
 const EVENT_HEADER = ['id', 'review_request_id', 'event_type', 'user_agent', 'ip_hash', 'referrer', 'created_at'];
@@ -117,6 +120,7 @@ function newRecord(input, token) {
     call_click_count: 0,
     created_at: now,
     updated_at: now,
+    language: normalizeLanguage(input.language),
   };
 }
 
@@ -206,6 +210,50 @@ async function setSlackMessage(id, channel, ts) {
     updated_at: nowIso(),
   });
   return true;
+}
+
+/** Persist the resolved client language ('en' | 'es') on a request. */
+async function setLanguage(idOrToken, language) {
+  const lang = normalizeLanguage(language);
+  if (!lang) return false;
+  if (pg.isEnabled()) {
+    await pg.setLanguage(idOrToken, lang);
+    return true;
+  }
+  if (!db.isConfigured()) return false;
+  const rows = await sheetAll(true);
+  const r = rows.find((x) => x.id === idOrToken || x.token === idOrToken);
+  if (!r || !r._row) return false;
+  await db.updateObjectRow(REQUESTS_TAB, REQUEST_HEADER, r._row, {
+    ...r,
+    language: lang,
+    updated_at: nowIso(),
+  });
+  return true;
+}
+
+/**
+ * The language ('en' | 'es') to use for this request's text + page. Uses the
+ * stored value; for older requests created before language was tracked, resolves
+ * it from Case Tracker (by case number) and saves it so the text and the page
+ * always agree. A fallback-to-English guess made while Case Tracker was
+ * unreachable is returned but NOT saved, so it's retried next time.
+ */
+async function ensureLanguage(request) {
+  if (!request) return 'en';
+  const stored = normalizeLanguage(request.language);
+  if (stored) return stored;
+  const resolved = await resolveClientLanguage({ caseNumber: request.case_id });
+  const toStore = languageToStore(resolved);
+  if (toStore) {
+    try {
+      await setLanguage(request.id || request.token, toStore);
+    } catch (err) {
+      console.warn(`[review-language] could not save language for request ${request.id || request.token}: ${err.message}`);
+    }
+    request.language = toStore;
+  }
+  return resolved.language;
 }
 
 async function recordEvent(token, eventType, meta = {}) {
@@ -344,6 +392,8 @@ module.exports = {
   findByOpportunityId,
   getBySlackMessage,
   setSlackMessage,
+  setLanguage,
+  ensureLanguage,
   recordEvent,
   approveForSend,
   cancelRequest,

@@ -1,6 +1,7 @@
 const firmStore = require('./firmStore');
 const reviewRequests = require('./reviewRequests');
 const quoSend = require('./quoSend');
+const { resolveClientLanguage, languageToStore } = require('./reviewLanguage');
 const { postSlackMessage } = require('./slack');
 
 /**
@@ -58,7 +59,8 @@ function recentlyQueued(requests, caseNumber, phone) {
 }
 
 /**
- * @param {{ caseNumber: string, clientName?: string, clientPhone?: string, pagePath?: string, pageLabel?: string, stars?: number }} input
+ * @param {{ caseNumber: string, clientName?: string, clientPhone?: string, pagePath?: string, pageLabel?: string, stars?: number, language?: string }} input
+ *   language is an optional hint; the client's primary language in Case Tracker takes priority.
  */
 async function queueCasePathFiveStarReview(input = {}) {
   const caseNumber = String(input.caseNumber || '').trim();
@@ -84,6 +86,9 @@ async function queueCasePathFiveStarReview(input = {}) {
     };
   }
 
+  // Review text + page go out in the client's primary language.
+  const langResult = await resolveClientLanguage({ caseNumber, hint: input.language });
+
   const rr = await reviewRequests.createReviewRequest({
     firmId: fctx.id,
     caseId: caseNumber,
@@ -91,6 +96,7 @@ async function queueCasePathFiveStarReview(input = {}) {
     clientFirstName: clientName.split(/\s+/)[0] || '',
     clientPhone,
     source: 'casepath_five_star',
+    language: languageToStore(langResult),
   });
   if (!rr?.token) return { ok: false, error: 'mint_failed' };
 
@@ -113,7 +119,7 @@ async function queueCasePathFiveStarReview(input = {}) {
 
   const text =
     `*CasePath 5★ → review ask*\n` +
-    `*${clientName}*  ·  Case *${caseNumber}*  ·  ⭐ CasePath\n` +
+    `*${clientName}*  ·  Case *${caseNumber}*  ·  ⭐ CasePath${langResult.language === 'es' ? '  ·  🌐 Spanish' : ''}\n` +
     `Score: *100/100*   ·   Confidence: 🟢 *High*\n` +
     `*Why they were selected:*\n` +
     `• Left a ${stars}/5 CasePath rating${pageLabel ? ` on “${pageLabel}”` : ''}.\n` +

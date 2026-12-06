@@ -141,6 +141,8 @@ ALTER TABLE review_requests ADD COLUMN IF NOT EXISTS yelp_clicked_at timestamptz
 ALTER TABLE review_requests ADD COLUMN IF NOT EXISTS last_yelp_clicked_at timestamptz;
 ALTER TABLE review_requests ADD COLUMN IF NOT EXISTS yelp_click_count integer DEFAULT 0;
 ALTER TABLE review_requests ADD COLUMN IF NOT EXISTS review_destination text;
+-- Client primary language for the review text + page: 'en' | 'es' ('' = not resolved yet).
+ALTER TABLE review_requests ADD COLUMN IF NOT EXISTS language text;
 CREATE INDEX IF NOT EXISTS idx_review_requests_token ON review_requests (token);
 CREATE INDEX IF NOT EXISTS idx_review_requests_slackts ON review_requests (slack_message_ts);
 CREATE INDEX IF NOT EXISTS idx_review_requests_opp ON review_requests (review_opportunity_id);
@@ -307,8 +309,8 @@ async function createRequest(rec) {
   await query(
     `INSERT INTO review_requests
        (id, token, firm_id, case_id, client_id, client_first_name, client_name,
-        client_phone, status, source, review_opportunity_id, sent_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        client_phone, status, source, review_opportunity_id, sent_at, language)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
     [
       rec.id,
       rec.token,
@@ -322,7 +324,16 @@ async function createRequest(rec) {
       rec.source || '',
       rec.review_opportunity_id || '',
       rec.sent_at || null,
+      rec.language || '',
     ]
+  );
+}
+
+/** Persist the resolved client language ('en' | 'es') on a request. */
+async function setLanguage(idOrToken, language) {
+  await query(
+    'UPDATE review_requests SET language=$2, updated_at=now() WHERE id::text=$1 OR token=$1',
+    [String(idOrToken), language || '']
   );
 }
 
@@ -633,6 +644,7 @@ module.exports = {
   findByOpportunityId,
   getBySlackMessage,
   setSlackMessage,
+  setLanguage,
   recordEvent,
   approveForSend,
   cancelRequest,

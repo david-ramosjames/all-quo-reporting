@@ -3,7 +3,9 @@ const { URL } = require('url');
 const {
   renderReviewLandingPage,
   renderReviewLandingEditor,
+  localizeConfig,
 } = require('./reviewLanding');
+const { normalizeLanguage } = require('./reviewLanguage');
 const reviewAuth = require('./reviewAuth');
 const { renderFaqPage } = require('./faqPage');
 const firmStore = require('./firmStore');
@@ -507,7 +509,9 @@ function startManualTriggerServer(opts) {
           '';
         const firm = await firmStore.getFirmByHost(req.headers.host);
         const cfg = firmStore.landingConfigForFirm(firm);
-        sendHtml(res, 200, renderReviewLandingPage(cfg, { firstName }));
+        // ?lang=es previews the Spanish version (no client is attached to this page).
+        const language = normalizeLanguage(url.searchParams.get('lang')) || 'en';
+        sendHtml(res, 200, renderReviewLandingPage(cfg, { firstName, language }));
         return;
       }
 
@@ -526,15 +530,20 @@ function startManualTriggerServer(opts) {
               ? (await firmStore.getFirmById(request.firm_id)) || (await firmStore.getFirmByHost(req.headers.host))
               : await firmStore.getFirmByHost(req.headers.host);
             const cfg = firmStore.landingConfigForFirm(firm);
+            // ?lang=es|en overrides (handy for staff previewing a link).
+            const langOverride = normalizeLanguage(url.searchParams.get('lang'));
             if (request) {
               reviewRequests.recordEvent(token, 'page_opened', meta).catch(() => {});
+              // The client's primary language (same one the text message used).
+              const language = langOverride || (await reviewRequests.ensureLanguage(request));
               sendHtml(res, 200, renderReviewLandingPage(cfg, {
                 trackingBase: `/r/${token}`,
                 firstName: request.client_first_name || '',
+                language,
               }));
             } else {
               // Invalid/unknown token → default, non-personalized page. No error shown.
-              sendHtml(res, 200, renderReviewLandingPage(cfg, {}));
+              sendHtml(res, 200, renderReviewLandingPage(cfg, { language: langOverride || 'en' }));
             }
             return;
           }
@@ -803,11 +812,14 @@ function startManualTriggerServer(opts) {
           }
           const cfg = firmStore.landingConfigForFirm(firm);
           const link = `${publicBaseUrl(req, firm)}/r/${reqRec.token}`;
+          // Text the client in their primary language (Spanish or English).
+          const language = await reviewRequests.ensureLanguage(reqRec);
           const text = quoSend.buildReviewSmsText({
             firstName: reqRec.client_first_name,
             firmName: firm.firm_name,
             link,
-            template: cfg.smsTemplate,
+            language,
+            template: localizeConfig(cfg, language).smsTemplate,
           });
           await quoSend.sendSms({ to: reqRec.client_phone, content: text, apiKey: fctx.quoApiKey, from: fctx.quoSendFrom });
           await reviewRequests.markSent(reqRec.id);
@@ -957,6 +969,8 @@ function startManualTriggerServer(opts) {
             pagePath: body.pagePath || body.page_path,
             pageLabel: body.pageLabel || body.page_label,
             stars: body.stars,
+            // Optional hint (e.g. the language the client viewed CasePath in); Case Tracker wins when set.
+            language: body.language || body.lang,
           });
           sendJson(res, result.ok ? 200 : 400, result);
         } catch (err) {

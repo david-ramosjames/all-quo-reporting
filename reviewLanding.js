@@ -71,7 +71,106 @@ const DEFAULT_CONFIG = {
   // The SMS body sent to a client with their review link. Tokens: {first} {firm} {link}
   smsTemplate:
     'Hi {first}, thank you for trusting {firm}. If we made a difference, a quick Google review would mean a lot: {link}',
+
+  // ── Spanish version ──────────────────────────────────────────────────────
+  // Shown (page + text) to clients whose primary language is Spanish. A blank
+  // field falls back to the English copy above. Formal "usted" register.
+  available247TextEs: 'Disponibles 24/7',
+  headlineEs: 'Gracias por elegir a Ramos James.',
+  bodyEs:
+    'Muchas personas nos encuentran en uno de los momentos más estresantes de su vida. Su reseña ayuda a que otros texanos lesionados se sientan seguros de elegir un bufete de abogados en el que pueden confiar.',
+  buttonTextEs: 'Deje una reseña en Google',
+  helperTextEs: 'Toma unos 60 segundos',
+  lauraQuoteEs:
+    'Fue un honor representarle. Si nuestro equipo marcó una diferencia durante su caso, le agradeceríamos mucho que compartiera su experiencia.',
+  lauraAttributionEs: '',
+  helpHeadlineEs: '¿Todavía tiene alguna pregunta o inquietud?',
+  helpBodyEs:
+    'Si hay algo que podamos hacer para mejorar su experiencia, por favor comuníquese con nosotros directamente.',
+  textLabelEs: 'Envíenos un mensaje',
+  callLabelEs: 'Llámenos',
+  footerEs: '',
+  smsTemplateEs:
+    'Hola {first}, gracias por confiar en {firm}. Si marcamos la diferencia, una reseña rápida en Google significaría mucho para nosotros: {link}',
 };
+
+/**
+ * Page copy that has a Spanish twin (`<key>Es`). `smsTemplate` is included so
+ * one call localizes everything a review request needs.
+ */
+const LOCALIZED_KEYS = [
+  'available247Text',
+  'headline',
+  'body',
+  'buttonText',
+  'helperText',
+  'lauraQuote',
+  'lauraAttribution',
+  'helpHeadline',
+  'helpBody',
+  'textLabel',
+  'callLabel',
+  'footer',
+  'smsTemplate',
+];
+/** Keys whose built-in Spanish default is firm-neutral, so it's always safe to use. */
+const ALWAYS_USE_SPANISH_KEYS = new Set(['smsTemplate']);
+
+/** Fixed UI strings that aren't editable copy. */
+const UI_STRINGS = {
+  en: {
+    thankYouName: (name) => `Thank you, ${name}.`,
+    facebook: 'Review us on Facebook',
+    apple: 'Review us on Apple Maps',
+    yelp: 'Review us on Yelp',
+    available247: 'Available 24/7',
+    textUs: 'Text Us',
+    callUs: 'Call Us',
+    ogFallbackTitle: 'Leave us a review',
+    ogFallbackDesc: 'Share your experience.',
+  },
+  es: {
+    thankYouName: (name) => `Gracias, ${name}.`,
+    facebook: 'Déjenos una reseña en Facebook',
+    apple: 'Déjenos una reseña en Apple Maps',
+    yelp: 'Déjenos una reseña en Yelp',
+    available247: 'Disponibles 24/7',
+    textUs: 'Envíenos un mensaje',
+    callUs: 'Llámenos',
+    ogFallbackTitle: 'Déjenos una reseña',
+    ogFallbackDesc: 'Comparta su experiencia.',
+  },
+};
+
+/** 'es' for Spanish, 'en' for anything else. */
+function pageLanguage(lang) {
+  return String(lang || '').trim().toLowerCase() === 'es' ? 'es' : 'en';
+}
+
+/**
+ * Config for a language: for Spanish, each `<key>Es` that's filled in replaces
+ * its English twin. Safety rule: if a firm customized its English page copy but
+ * left the Spanish at the built-in Ramos James default, we keep the firm's
+ * English rather than show another firm's stale Spanish — the firm should fill
+ * in the Spanish fields in the editor.
+ */
+function localizeConfig(cfg, lang) {
+  if (pageLanguage(lang) !== 'es') return cfg;
+  const out = { ...cfg };
+  for (const key of LOCALIZED_KEYS) {
+    const esKey = `${key}Es`;
+    const es = String(cfg[esKey] == null ? '' : cfg[esKey]).trim();
+    if (!es) continue;
+    if (!ALWAYS_USE_SPANISH_KEYS.has(key)) {
+      const untouchedDefaultEs = es === String(DEFAULT_CONFIG[esKey] || '').trim();
+      const englishIsDefault =
+        String(cfg[key] == null ? '' : cfg[key]).trim() === String(DEFAULT_CONFIG[key] || '').trim();
+      if (untouchedDefaultEs && !englishIsDefault) continue;
+    }
+    out[key] = cfg[esKey];
+  }
+  return out;
+}
 
 /**
  * Field schema — drives both the editor form and save-time validation.
@@ -124,6 +223,25 @@ const FIELD_DEFS = [
     label: 'Review text message — tokens: {first} {firm} {link}',
     type: 'textarea',
     group: 'Text message',
+  },
+  // Spanish version — used for clients whose primary language (Case Tracker) is Spanish.
+  { key: 'headlineEs', label: 'Headline (Spanish)', type: 'text', group: 'Spanish version' },
+  { key: 'bodyEs', label: 'Body copy (Spanish)', type: 'textarea', group: 'Spanish version' },
+  { key: 'buttonTextEs', label: 'Google review button text (Spanish)', type: 'text', group: 'Spanish version' },
+  { key: 'helperTextEs', label: 'Helper text under button (Spanish)', type: 'text', group: 'Spanish version' },
+  { key: 'available247TextEs', label: '“Available 24/7” text (Spanish)', type: 'text', group: 'Spanish version' },
+  { key: 'lauraQuoteEs', label: 'Laura quote (Spanish)', type: 'textarea', group: 'Spanish version' },
+  { key: 'lauraAttributionEs', label: 'Laura attribution (Spanish — blank uses English)', type: 'text', group: 'Spanish version' },
+  { key: 'helpHeadlineEs', label: 'Help section headline (Spanish)', type: 'text', group: 'Spanish version' },
+  { key: 'helpBodyEs', label: 'Help section body copy (Spanish)', type: 'textarea', group: 'Spanish version' },
+  { key: 'textLabelEs', label: 'Text button label (Spanish)', type: 'text', group: 'Spanish version' },
+  { key: 'callLabelEs', label: 'Call button label (Spanish)', type: 'text', group: 'Spanish version' },
+  { key: 'footerEs', label: 'Footer text (Spanish — blank uses English)', type: 'textarea', group: 'Spanish version' },
+  {
+    key: 'smsTemplateEs',
+    label: 'Review text message (Spanish) — tokens: {first} {firm} {link}',
+    type: 'textarea',
+    group: 'Spanish version',
   },
 ];
 
@@ -305,10 +423,14 @@ const YELP_SVG =
 /**
  * Renders the public, mobile-first landing page.
  * @param {object} [configOverride]
- * @param {{ firstName?: string }} [opts]
+ * @param {{ firstName?: string, language?: 'en'|'es', trackingBase?: string }} [opts]
+ *   language 'es' renders the Spanish version (falls back to English copy where
+ *   a Spanish field is blank).
  */
 function renderReviewLandingPage(configOverride, opts = {}) {
-  const cfg = configOverride || loadReviewLandingConfig();
+  const lang = pageLanguage(opts.language);
+  const ui = UI_STRINGS[lang];
+  const cfg = localizeConfig(configOverride || loadReviewLandingConfig(), lang);
 
   const brand = safeColor(cfg.brandColor, DEFAULT_CONFIG.brandColor);
   const accent = safeColor(cfg.accentColor, DEFAULT_CONFIG.accentColor);
@@ -324,7 +446,7 @@ function renderReviewLandingPage(configOverride, opts = {}) {
         `linear-gradient(160deg, ${bgBase} 0%, ${shade(bgBase, 18)} 55%, ${shade(bgBase, -8)} 100%)`;
 
   const firstName = sanitizeFirstName(opts.firstName);
-  const headline = firstName ? `Thank you, ${firstName}.` : cfg.headline;
+  const headline = firstName ? ui.thankYouName(firstName) : cfg.headline;
 
   // Tracking mode: when a token base like "/r/8Ksd92L" is supplied, the buttons
   // point at internal tracking routes (which record the click, then redirect)
@@ -337,9 +459,9 @@ function renderReviewLandingPage(configOverride, opts = {}) {
   // route (records the click, then redirects); otherwise straight to the URL.
   const PLATFORM_META = {
     google: { urlKey: 'googleReviewUrl', label: cfg.buttonText || 'Leave a Google Review', icon: GOOGLE_G_SVG },
-    facebook: { urlKey: 'facebookReviewUrl', label: 'Review us on Facebook', icon: FACEBOOK_SVG },
-    apple: { urlKey: 'appleReviewUrl', label: 'Review us on Apple Maps', icon: APPLE_SVG },
-    yelp: { urlKey: 'yelpReviewUrl', label: 'Review us on Yelp', icon: YELP_SVG },
+    facebook: { urlKey: 'facebookReviewUrl', label: ui.facebook, icon: FACEBOOK_SVG },
+    apple: { urlKey: 'appleReviewUrl', label: ui.apple, icon: APPLE_SVG },
+    yelp: { urlKey: 'yelpReviewUrl', label: ui.yelp, icon: YELP_SVG },
   };
   // Admin-controlled order; the first configured platform is the primary button.
   const seenKeys = new Set();
@@ -375,7 +497,7 @@ function renderReviewLandingPage(configOverride, opts = {}) {
     : `<div class="logo-word"><span class="logo-mark">RJ</span><span class="logo-name">RAMOS JAMES LAW, PLLC</span></div>`;
 
   const available247 = coerceBool(cfg.showAvailable247, true)
-    ? `<div class="avail">${escapeHtml(cfg.available247Text || 'Available 24/7')}</div>`
+    ? `<div class="avail">${escapeHtml(cfg.available247Text || ui.available247)}</div>`
     : '';
 
   const showLaura = coerceBool(cfg.showLaura, true);
@@ -401,10 +523,10 @@ function renderReviewLandingPage(configOverride, opts = {}) {
   const callTarget = tracking ? `${escapeAttr(trackingBase)}/call` : callHref ? `tel:${escapeAttr(callHref)}` : '';
   const supportButtons = [
     textHref
-      ? `<a class="support-btn" href="${textTarget}">${supportIcon('text')}${escapeHtml(cfg.textLabel || 'Text Us')}</a>`
+      ? `<a class="support-btn" href="${textTarget}">${supportIcon('text')}${escapeHtml(cfg.textLabel || ui.textUs)}</a>`
       : '',
     callHref
-      ? `<a class="support-btn" href="${callTarget}">${supportIcon('call')}${escapeHtml(cfg.callLabel || 'Call Us')}</a>`
+      ? `<a class="support-btn" href="${callTarget}">${supportIcon('call')}${escapeHtml(cfg.callLabel || ui.callUs)}</a>`
       : '',
   ]
     .filter(Boolean)
@@ -421,7 +543,7 @@ function renderReviewLandingPage(configOverride, opts = {}) {
       : '';
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${lang}">
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
@@ -430,8 +552,8 @@ function renderReviewLandingPage(configOverride, opts = {}) {
   ${(() => {
     const httpOnly = (u) => (/^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '');
     const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-    const ogTitle = oneLine(cfg.firmName) || oneLine(cfg.headline) || 'Leave us a review';
-    const ogDesc = oneLine(cfg.headline) || oneLine(cfg.body) || 'Share your experience.';
+    const ogTitle = oneLine(cfg.firmName) || oneLine(cfg.headline) || ui.ogFallbackTitle;
+    const ogDesc = oneLine(cfg.headline) || oneLine(cfg.body) || ui.ogFallbackDesc;
     const ogImage = httpOnly(cfg.ogImageUrl) || httpOnly(cfg.logoUrl);
     return [
       '<meta property="og:type" content="website"/>',
@@ -666,6 +788,7 @@ function renderReviewLandingEditor(message, opts = {}) {
       </div>
     </div>
     ${sections}
+    <p class="hint"><strong>Spanish version:</strong> clients whose primary language in Case Tracker is Spanish get the Spanish page and text. If you change the English copy for a firm, update its Spanish fields too — a firm with custom English and untouched default Spanish shows its English instead. Preview with <a href="/review?lang=es" target="_blank">/review?lang=es</a>.</p>
     <p class="hint">Changes apply immediately at <a href="/review">/review</a>. On an ephemeral host, either set the matching <code>REVIEW_PAGE_*</code> env vars or point <code>REVIEW_LANDING_CONFIG_PATH</code> at a file on a persistent volume so edits survive a redeploy. Uploaded images are embedded directly in the page (keep them small — under ~300&nbsp;KB).</p>
   </form>
   <script>
@@ -742,6 +865,8 @@ module.exports = {
   FIELD_DEFS,
   loadReviewLandingConfig,
   saveReviewLandingConfig,
+  localizeConfig,
+  pageLanguage,
   renderReviewLandingPage,
   renderReviewLandingEditor,
 };
