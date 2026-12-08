@@ -144,7 +144,9 @@ function firstEmailList(...vals) {
  *  on that line is ignored separately so outbound + sent messages still count. */
 const DEFAULT_STATS_EXCLUDE = 'Extra Number,SA Law Firm,Trucking Chicas';
 const DEFAULT_STATS_INCLUDE_USERS =
-  'Jissela Calix,Liz Abad-Cruz,Intake Specialist,Valeria Flores,Claudia Chang,Andrea Alvarado,Ximena Chavez,Jackie';
+  'Jissela Calix,Liz Abad-Cruz,Intake Specialist,Valeria Flores,Claudia Chang,Andrea Alvarado,Jackie';
+/** Shown only when the email is ABOUT Sat, Sun, or Mon (not Tue–Fri weekdays). */
+const DEFAULT_STATS_WEEKEND_INCLUDE_USERS = 'Ximena Chavez';
 const LEGACY_STATS_EXCLUDE = new Set(
   ['RJL Transfers', 'Extra Number', 'SA Law Firm', 'Trucking Chicas', 'RJL Outbound'].map((s) => s.toLowerCase())
 );
@@ -153,6 +155,13 @@ function statsIncludeUsersFrom(firmVal, envVal) {
   const raw = firstNonEmpty(firmVal, envVal);
   if (!raw) return parseList(DEFAULT_STATS_INCLUDE_USERS);
   return parseList(raw);
+}
+
+function statsWeekendIncludeUsersFrom(firmVal, envVal) {
+  // Firm column (including "") wins; else env; else default Ximena.
+  if (firmVal !== undefined && firmVal !== null) return parseList(String(firmVal));
+  if (envVal !== undefined && envVal !== null) return parseList(String(envVal));
+  return parseList(DEFAULT_STATS_WEEKEND_INCLUDE_USERS);
 }
 
 function statsExcludeInboxesFrom(firmVal, envVal) {
@@ -307,6 +316,35 @@ function callStatsCoverageIsWeekend(slotId, now) {
   return wd === 6 || wd === 7;
 }
 
+/** Luxon weekday: 1=Mon … 7=Sun. Weekend intake (Ximena) also works Monday. */
+function callStatsCoverageIsWeekendOrMonday(slotId, now) {
+  const wd = callStatsCoverageDay(slotId, now).weekday;
+  return wd === 1 || wd === 6 || wd === 7;
+}
+
+/**
+ * Per-user table names for this send. Weekend/Mon-only people (Ximena) are
+ * merged in when the email is about Saturday, Sunday, or Monday.
+ */
+function callStatsEffectiveIncludeUsers(ctx, slotId, now) {
+  const base = Array.isArray(ctx?.statsIncludeUsers) ? ctx.statsIncludeUsers : [];
+  const weekendOnly = Array.isArray(ctx?.statsWeekendIncludeUsers)
+    ? ctx.statsWeekendIncludeUsers
+    : [];
+  if (!weekendOnly.length || !callStatsCoverageIsWeekendOrMonday(slotId, now)) {
+    return [...base];
+  }
+  const seen = new Set(base.map((n) => String(n).toLowerCase()));
+  const out = [...base];
+  for (const name of weekendOnly) {
+    const key = String(name).toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
+}
+
 /**
  * Recipients for this send. Saturday/Sunday *coverage* (Sat 1pm about Saturday,
  * Mon 7:30am about Sunday) uses the weekend list. Friday’s recap still uses the
@@ -404,6 +442,10 @@ function reportConfigForFirm(firm) {
     intakeGradingEmailTo: firstEmailList(f.intake_grading_email_to, env.INTAKE_GRADING_EMAIL_TO),
     intakeGradingTime: firstNonEmpty(f.intake_grading_time, env.INTAKE_GRADING_TIME, '6:00 PM'),
     statsIncludeUsers: statsIncludeUsersFrom(f.stats_include_users, env.STATS_INCLUDE_USERS),
+    statsWeekendIncludeUsers: statsWeekendIncludeUsersFrom(
+      f.stats_weekend_include_users,
+      env.STATS_WEEKEND_INCLUDE_USERS,
+    ),
     sheets: {
       sheetsId: firstNonEmpty(f.sheets_id, env.GOOGLE_SHEETS_ID),
       sheetsRange: firstNonEmpty(f.sheets_range, env.GOOGLE_SHEETS_RANGE),
@@ -664,12 +706,15 @@ module.exports = {
   callStatsEffectiveRecipients,
   callStatsCoverageDay,
   callStatsCoverageIsWeekend,
+  callStatsCoverageIsWeekendOrMonday,
+  callStatsEffectiveIncludeUsers,
   callStatsSlotRawRecipientText,
   callStatsWeekendRawRecipientText,
   callStatsSlotGoal,
   parseList,
   parseEmailList,
   DEFAULT_STATS_INCLUDE_USERS,
+  DEFAULT_STATS_WEEKEND_INCLUDE_USERS,
   parseAnsweredGoalPct,
   parseMissedGoal: parseAnsweredGoalPct,
   loadFirms,

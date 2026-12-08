@@ -15,7 +15,7 @@ const firmStore = require('./firmStore');
 
 const SECRET_KEYS = new Set(['quo_api_key', 'slack_bot_token']);
 const BOOL_KEYS = new Set(['active']);
-const USER_PICK_KEYS = new Set(['stats_include_users']);
+const USER_PICK_KEYS = new Set(['stats_include_users', 'stats_weekend_include_users']);
 
 /**
  * Editor schema. `type`: text | secret | bool | textarea. DB column names are
@@ -58,6 +58,8 @@ const FIRM_FIELDS = [
     help: 'Comma-separated email addresses (name@domain.com). Names without an address are ignored. Sent at 5:00 PM with midnight–5:00 PM today vs the same hours last week. Blank = skip this send. Separate list from the other sends. Overridden by the weekend list when the report is about Saturday or Sunday.' },
   { key: 'stats_weekend_email_to', label: 'Weekend coverage recipients (Sat + Sun)', type: 'text', group: 'Yesterday Call Stats',
     help: 'Used when the email is ABOUT Saturday or Sunday — not when it happens to send on those days. Examples: Sat 1pm/5pm (about Saturday), Sun 7:30am (about Saturday), Mon 7:30am (about Sunday). Friday’s recap still uses the regular morning list even if it sends Saturday. Blank = skip weekend-coverage sends (weekday lists are not used as a fallback).' },
+  { key: 'stats_weekend_include_users', label: 'Weekend + Monday only — users in the per-user table', type: 'user_picks', group: 'Yesterday Call Stats',
+    help: 'Extra people (e.g. Ximena) shown only when the email is ABOUT Saturday, Sunday, or Monday — weekend sends, Mon midday/afternoon, and Tue morning about Monday. They are left off Tue–Fri weekday tables. Blank = default (Ximena Chavez).' },
   { key: 'stats_afternoon_time', label: 'Afternoon send time', type: 'text', group: 'Yesterday Call Stats', placeholder: '5:00 PM',
     help: 'Blank = 5:00 PM. Window is midnight through this clock time.' },
   { key: 'stats_missed_goal_afternoon', label: '5:00 PM answered-by-user goal (%)', type: 'text', group: 'Yesterday Call Stats', placeholder: 'same as full-day',

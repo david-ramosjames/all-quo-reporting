@@ -6248,7 +6248,13 @@ async function runDailyCallStatsReport(opts = {}) {
   console.log('═'.repeat(52));
 
   const excludeLineNames = firmCtx().statsExcludeInboxes;
-  const includeUsers = firmCtx().statsIncludeUsers;
+  // Weekend/Mon-only staff (Ximena) join the per-user table when coverage is Sat/Sun/Mon.
+  const includeUsers = firmStore.callStatsEffectiveIncludeUsers(firmCtx(), slotId);
+  const weekendOnlyUsers = firmCtx().statsWeekendIncludeUsers || [];
+  const weekendOnlyCoverage = firmStore.callStatsCoverageIsWeekendOrMonday(slotId);
+  if (weekendOnlyCoverage && weekendOnlyUsers.length) {
+    console.log(`  Weekend/Mon-only users included: ${weekendOnlyUsers.join(', ')}`);
+  }
   const apiKey = firmCtx().quoApiKey;
 
   console.log(`\n[1/3] Fetching ${win.windowNote} (excluding inboxes: ${excludeLineNames.join(', ') || 'none'})...`);
@@ -6356,6 +6362,31 @@ async function runDailyCallStatsReport(opts = {}) {
     console.log('\n[2b/3] Skipping available-missed counts (set QUO_ROUTER_URL + QUO_ROUTER_REPORT_TOKEN)');
   }
   const availMerged = mergeAvailabilityIntoUserRows(userRows, curMisses, prevMisses);
+  // Available-missed merge can re-add phone-staff-only people; drop weekend/Mon-only
+  // names (Ximena) from Tue–Fri coverage emails even if the router listed them.
+  if (!weekendOnlyCoverage && weekendOnlyUsers.length) {
+    const drop = new Set(
+      weekendOnlyUsers.flatMap((n) => {
+        const full = availabilityCanonicalName(n);
+        const aliases = [full, personNameKey(n)];
+        for (const group of AVAILABILITY_PERSON_ALIASES) {
+          if (group.includes(full) || group.includes(personNameKey(n))) {
+            aliases.push(...group);
+          }
+        }
+        return aliases.filter(Boolean);
+      })
+    );
+    const kept = userRows.filter((u) => !drop.has(availabilityCanonicalName(u.name)));
+    if (kept.length !== userRows.length) {
+      console.log(
+        `  Omitted weekend/Mon-only staff from ${slotId} (coverage is not Sat/Sun/Mon): ` +
+          weekendOnlyUsers.join(', ')
+      );
+    }
+    userRows.length = 0;
+    userRows.push(...kept);
+  }
 
   const missed = {
     cur: missedCallsTotal(curAgg),
