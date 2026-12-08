@@ -13,8 +13,8 @@ CRITICAL NUANCE — WORK INJURIES: A workplace injury involving a third party (a
 KEY STAFF:
 - Attorneys: Cody Garza, Ariel Allen, Ryan Toomey, Jorge Barros, Erin
 - Paralegals: Adrian, Jocelyn, Aibeth, Ivette/Yvette
-- Intake: Roman, Liz, Giselle, Sam/Samari
-- Legal Assistants: Jackie, Claudia Chang (Quo: Valeria Chang), Valeria Flores
+- Intake: Roman, Liz, Giselle, Sam/Samari; weekend/Mon morning: Ximena Chavez
+- Legal Assistants: Jackie (after-hours), Claudia Chang (Quo: Valeria Chang), Valeria Flores
 
 REFERRAL NUMBERS: Central Texas Lawyer Referral (512-472-8303), Texas Lawyer Referral (512-474-0007)
 

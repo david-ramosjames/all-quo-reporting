@@ -28,7 +28,7 @@ const pg = require('./pgStore');
 const reviewRequests = require('./reviewRequests');
 const quoSend = require('./quoSend');
 const { aggregateLanguages, detectLanguage } = require('./languageDetect');
-const { resolveClientLanguage, languageToStore, languageFromDetection } = require('./reviewLanguage');
+const { resolveClientLanguage, languageToStore, languageFromDetection, languageBadge } = require('./reviewLanguage');
 const { isObviousNoActionSms, isAutoReplyOutboundSms } = require('./smsHelpers');
 const {
   getLeadPipelineText,
@@ -4969,7 +4969,7 @@ function buildReviewCandidateMessage(o, idx, opts = {}) {
     : '';
   const bucketTag = o.bucket === 'disbursement' ? '💰 Disbursement/closure' : '🟢 Ongoing case';
   const text =
-    `*${idx + 1}. ${name}*  ·  ${caseCell}  ·  ${bucketTag}${o.language === 'es' ? '  ·  🌐 Spanish' : ''}\n` +
+    `*${idx + 1}. ${name}*  ·  ${caseCell}  ·  ${bucketTag}${languageBadge(o.language) ? `  ·  ${languageBadge(o.language)}` : ''}\n` +
     belowBarLine +
     `Score: *${o.review_score}/100*   ·   Confidence: ${reviewConfidenceEmoji(o.confidence)} *${o.confidence}*\n` +
     `*Why they were selected:*\n${reasons || '• Positive signals across recent conversations.'}` +
@@ -5504,12 +5504,16 @@ const AVAILABILITY_PERSON_ALIASES = [
   // Shared Quo logins used for answered/outbound; Slack phone-staff uses the person name.
   ['jackie', 'legal assistant'],
   ['roman', 'intake specialist'],
+  ['ximena chavez', 'ximena'],
+  ['andrea alvarado', 'andrea'],
 ];
 
 const AVAILABILITY_DISPLAY_NAMES = {
   'claudia chang': 'Claudia Chang',
   jackie: 'Jackie',
   roman: 'Roman',
+  'ximena chavez': 'Ximena Chavez',
+  'andrea alvarado': 'Andrea Alvarado',
 };
 
 function availabilityCanonicalName(name) {
@@ -6783,6 +6787,7 @@ const RJL_STAFF_NAME_HINTS = [
   'Adrian', 'Jocelyn', 'Aibeth', 'Ivette', 'Yvette',
   'Roman', 'Liz', 'Giselle', 'Samari', 'Sam', 'Santiago Ortiz', 'Santiago',
   'Jackie', 'Claudia', 'Claudia Chang', 'Valeria', 'Valeria Chang', 'Valeria Flores', 'Valerie', 'Valery',
+  'Ximena', 'Ximena Chavez', 'Andrea', 'Andrea Alvarado',
   'Intake', 'Paralegal',
 ];
 
