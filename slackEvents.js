@@ -9,9 +9,10 @@ const { postSlackMessage, updateSlackMessage } = require('./slack');
  * Slack Events API handler for the approval-to-send workflow.
  *
  * Review Intelligence posts one Slack message per review candidate. When a staff
- * member reacts with ✅ (REVIEW_APPROVE_EMOJI) or replies "approve" in the
- * thread, Slack pushes the event here; we map the message back to its
- * review_request and text the client their link via Quo — once (idempotent).
+ * member reacts with ✅ (REVIEW_APPROVE_EMOJI) or replies in the thread
+ * (e.g. "approve", "send branded", "send google"), Slack pushes the event
+ * here; we map the message back to its review_request and text the client
+ * their link via Quo — once (idempotent).
  *
  * Requires SLACK_SIGNING_SECRET (to verify requests) and SLACK_BOT_TOKEN.
  * Slack app setup: enable Event Subscriptions → request URL /slack/events,
@@ -22,7 +23,32 @@ const { postSlackMessage, updateSlackMessage } = require('./slack');
 const SLACK_BOT_TOKEN = process.env.SLACK_BOT_TOKEN;
 const SIGNING_SECRET = process.env.SLACK_SIGNING_SECRET;
 const APPROVE_EMOJI = (process.env.REVIEW_APPROVE_EMOJI || 'white_check_mark').replace(/:/g, '').trim();
-const APPROVE_TEXT_RE = /\b(approve|approved|send it|send|yes|do it)\b/i;
+
+/**
+ * Map a threaded reply to a send destination.
+ * Platform phrases win over bare "send" / "approve" (those → branded page).
+ * Returns null when the reply is not a send/cancel command.
+ */
+function parseThreadDestination(raw) {
+  const text = String(raw || '')
+    .replace(/<[^>]+>/g, ' ') // strip Slack <@U…> / <http…> tokens
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  if (!text) return null;
+
+  if (/\b(do not send|don't send|dont send|cancel|no send)\b/.test(text)) return 'cancel';
+  if (/\b(send\s+)?google\b/.test(text) || /\bsend\s+g\b/.test(text)) return 'google';
+  if (/\b(send\s+)?facebook\b/.test(text) || /\bsend\s+fb\b/.test(text)) return 'facebook';
+  if (/\b(send\s+)?apple\b/.test(text)) return 'apple';
+  if (/\b(send\s+)?yelp\b/.test(text)) return 'yelp';
+  if (/\b(send\s+)?branded(\s+page)?\b/.test(text) || /\bsend\s+page\b/.test(text) || /\bsend\s+landing\b/.test(text)) {
+    return 'branded';
+  }
+  if (/\b(approve|approved|send it|yes|do it)\b/.test(text)) return 'branded';
+  if (/^send\.?$/.test(text) || /\bsend\b/.test(text)) return 'branded';
+  return null;
+}
 
 function isEnabled() {
   return Boolean(SLACK_BOT_TOKEN && SIGNING_SECRET);
@@ -191,8 +217,14 @@ async function processEvent(event) {
     // Only plain thread replies from humans; ignore edits, deletes, and bots.
     if (event.subtype || event.bot_id) return;
     if (!event.thread_ts || event.thread_ts === event.ts) return;
-    if (!APPROVE_TEXT_RE.test(String(event.text || ''))) return;
-    await approveAndSend({ channel: event.channel, messageTs: event.thread_ts, approvedBy: event.user });
+    const destination = parseThreadDestination(event.text);
+    if (!destination) return;
+    await sendReviewDestination({
+      channel: event.channel,
+      messageTs: event.thread_ts,
+      approvedBy: event.user,
+      destination,
+    });
   }
 }
 
@@ -215,4 +247,5 @@ function handleBody(body) {
 module.exports = {
   isEnabled, verifySignature, handleBody, processEvent,
   approveAndSend, sendReviewDestination, handleInteraction,
+  parseThreadDestination,
 };

@@ -98,6 +98,16 @@ async function resolveClientLanguage({ caseNumber, hint, detected, lookup = look
   return { language: 'en', source: 'default', uncertain: fromTracker === null && Boolean(String(caseNumber || '').trim()) };
 }
 
+/**
+ * Slack card badge for the client's language: 🇲🇽 Spanish / 🇺🇸 English.
+ * Flags are written as code points (regional indicator pairs) so they survive any editor encoding.
+ */
+function languageBadge(language) {
+  if (language === 'es') return '\u{1F1F2}\u{1F1FD} Spanish';
+  if (language === 'en') return '\u{1F1FA}\u{1F1F8} English';
+  return '';
+}
+
 /** Value to store on a review request: '' when the guess is uncertain so it gets re-resolved later. */
 function languageToStore(resolved) {
   return resolved && !resolved.uncertain ? resolved.language : '';
@@ -109,4 +119,5 @@ module.exports = {
   lookupCaseTrackerLanguage,
   resolveClientLanguage,
   languageToStore,
+  languageBadge,
 };

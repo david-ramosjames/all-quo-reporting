@@ -92,7 +92,7 @@ The daily Slack post shows one message per review candidate. Approving one texts
 3. **OAuth & Permissions** → add scopes **`reactions:read`**, **`channels:history`**, **`chat:write`**; reinstall the app.
 4. Set env: **`SLACK_SIGNING_SECRET`** (Slack app → Basic Information), **`QUO_SEND_FROM`** (your Quo line, E.164 or PN id). Optionally `REVIEW_APPROVE_EMOJI` (default `white_check_mark`).
 
-Then: a ✅ reaction (or a threaded **approve** reply) on a candidate message texts the client the **branded review page** once (idempotent), and the bot replies in-thread to confirm. Staff can also send from **`/review/analytics`**. Nothing is ever sent automatically.
+Then: a ✅ reaction, the card buttons, or a threaded reply on a candidate message texts the client once (idempotent), and the bot confirms on the card. Thread commands: **`send branded`** / **`approve`** → branded page; **`send google`** (also facebook/apple/yelp when configured); **`do not send`** → cancel. Staff can also send from **`/review/analytics`**. Nothing is ever sent automatically.
 
 ## 5d. Slack review buttons (Interactivity)
 

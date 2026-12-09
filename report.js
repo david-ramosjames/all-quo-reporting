@@ -4879,7 +4879,7 @@ const REVIEW_APPROVE_EMOJI = (process.env.REVIEW_APPROVE_EMOJI || 'white_check_m
 function buildReviewIntroMessage(meta) {
   const { rangeLabel, dateLabel, candidateCount, qualifiedCount, ongoingCount, disbursementCount, reportedCount, canApprove } = meta;
   const approveHint = canApprove
-    ? `React :${REVIEW_APPROVE_EMOJI}: (or reply *approve*) on a card to text that client their review link.`
+    ? `React :${REVIEW_APPROVE_EMOJI}:, use the buttons, or reply in-thread *send branded* / *send google* (or *approve*) to text that client.`
     : '_Approval-to-send is off until the review store + Quo sending are configured._';
   const contextText =
     `Active in last 24h: *${candidateCount}*  ·  Positive: *${qualifiedCount}* ` +
@@ -4960,7 +4960,7 @@ function buildReviewCandidateMessage(o, idx, opts = {}) {
   const reasons = (o.reasoning.length ? o.reasoning : o.positive_signals).map((r) => `• ${r}`).join('\n');
   const linkLine = o.reviewLink ? `\n*Review link:* ${o.reviewLink}` : '';
   const approveLine = o.reviewRequestId && o.phone
-    ? `\n_React :${REVIEW_APPROVE_EMOJI}: or reply *approve* to text this link to ${o.phone}._`
+    ? `\n_React :${REVIEW_APPROVE_EMOJI}: · reply *send branded* / *send google* (or *approve*) · or use the buttons — texts ${o.phone}._`
     : o.reviewRequestId
       ? '\n_No client phone on file — send the link manually._'
       : '';

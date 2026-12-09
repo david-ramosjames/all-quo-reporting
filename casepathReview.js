@@ -1,7 +1,7 @@
 const firmStore = require('./firmStore');
 const reviewRequests = require('./reviewRequests');
 const quoSend = require('./quoSend');
-const { resolveClientLanguage, languageToStore } = require('./reviewLanguage');
+const { resolveClientLanguage, languageToStore, languageBadge } = require('./reviewLanguage');
 const { postSlackMessage } = require('./slack');
 
 /**
@@ -112,14 +112,14 @@ async function queueCasePathFiveStarReview(input = {}) {
   ].filter((p) => /^https?:\/\//i.test(String(reviewCfg[p.urlKey] || '').trim()));
 
   const approveLine = canApprove
-    ? `\n_React :white_check_mark: or reply *approve* to text this link to ${clientPhone}._`
+    ? `\n_React :white_check_mark: · reply *send branded* / *send google* (or *approve*) · or use the buttons — texts ${clientPhone}._`
     : clientPhone
       ? '\n_Quo send is not configured — send the link manually._'
       : '\n_No client phone on file — send the link manually._';
 
   const text =
     `*CasePath 5★ → review ask*\n` +
-    `*${clientName}*  ·  Case *${caseNumber}*  ·  ⭐ CasePath${langResult.language === 'es' ? '  ·  🌐 Spanish' : ''}\n` +
+    `*${clientName}*  ·  Case *${caseNumber}*  ·  ⭐ CasePath${languageBadge(langResult.language) ? `  ·  ${languageBadge(langResult.language)}` : ''}\n` +
     `Score: *100/100*   ·   Confidence: 🟢 *High*\n` +
     `*Why they were selected:*\n` +
     `• Left a ${stars}/5 CasePath rating${pageLabel ? ` on “${pageLabel}”` : ''}.\n` +
