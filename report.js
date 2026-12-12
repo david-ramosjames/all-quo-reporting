@@ -50,7 +50,24 @@ const { last10Digits } = require('./sheet_reconcile');
 // ── Config ────────────────────────────────────────────────────────────────────
 
 const OPENAI_API_KEY  = process.env.OPENAI_API_KEY;
-const OPENAI_MODEL    = process.env.OPENAI_MODEL || 'gpt-5-mini';
+/** Models shut down on 2026-12-11. A stale OPENAI_MODEL must not keep production jobs failing. */
+const SHUTDOWN_MODEL_REPLACEMENTS = {
+  'gpt-5-mini': 'gpt-6.1-terra',
+  'gpt-5-mini-2025-08-07': 'gpt-6.1-terra',
+  'gpt-5': 'gpt-6.2-sol',
+  'gpt-5-2025-08-07': 'gpt-6.2-sol',
+};
+
+function resolveOpenAiModel(raw) {
+  const requested = String(raw || '').trim() || 'gpt-6.1-terra';
+  return SHUTDOWN_MODEL_REPLACEMENTS[requested] || requested;
+}
+
+const OPENAI_MODEL_REQUESTED = String(process.env.OPENAI_MODEL || '').trim();
+const OPENAI_MODEL = resolveOpenAiModel(process.env.OPENAI_MODEL);
+if (OPENAI_MODEL_REQUESTED && OPENAI_MODEL !== OPENAI_MODEL_REQUESTED) {
+  console.warn(`[OpenAI] ${OPENAI_MODEL_REQUESTED} is shut down; using ${OPENAI_MODEL} instead.`);
+}
 const OPENAI_MAX_COMPLETION_TOKENS = parseInt(
   process.env.OPENAI_MAX_COMPLETION_TOKENS || '28000',
   10
@@ -459,8 +476,10 @@ async function runChatCompletion(
     body.response_format = { type: 'json_object' };
   }
 
-  if (/^gpt-5/i.test(OPENAI_MODEL) || /^o\d/i.test(OPENAI_MODEL)) {
-    body.reasoning_effort = OPENAI_REASONING_EFFORT;
+  if (/^gpt-[56]/i.test(OPENAI_MODEL) || /^o\d/i.test(OPENAI_MODEL)) {
+    const effort = String(OPENAI_REASONING_EFFORT || 'low').trim();
+    // GPT-6.1 Terra accepts none|low|medium|high|xhigh|max. "minimal" was a GPT-5 value.
+    body.reasoning_effort = (/^gpt-6/i.test(OPENAI_MODEL) && effort === 'minimal') ? 'low' : effort;
   }
 
   let res;

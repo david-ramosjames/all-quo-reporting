@@ -6,6 +6,7 @@ const {
   updateSheetValues,
   resolveAppendAnchorA1,
   sheetTabFromRangeA1,
+  ensureSheetTab,
 } = require('./sheets');
 
 /**
@@ -145,7 +146,9 @@ async function upsertReviewOpportunity(input) {
   if (!isConfigured()) return { action: 'disabled' };
 
   const caseId = String(input.case_id || '').trim();
-  const { prefix } = await resolvePrefix();
+  const { prefix, tabTitle } = await resolvePrefix();
+  // Google returns "Unable to parse range: review_opportunities!A1:A1" when the tab is missing.
+  if (tabTitle) await ensureSheetTab(spreadsheetId(), tabTitle);
   await ensureHeader(prefix);
 
   const lastColLetter = 'J'; // 10 columns (A..J)
