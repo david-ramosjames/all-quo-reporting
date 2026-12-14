@@ -267,6 +267,66 @@ function getTrailing24HoursRange() {
   };
 }
 
+/**
+ * Parse a needs-response window bound. Values without a zone are local TIMEZONE
+ * times (`2026-12-11T07:00` or `2026-12-11 07:00`).
+ */
+function parseNeedsResponseInstant(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw);
+  const dt = hasZone
+    ? DateTime.fromISO(raw, { setZone: true })
+    : DateTime.fromISO(raw.replace(' ', 'T'), { zone: TIMEZONE });
+  return dt.isValid ? dt : null;
+}
+
+/**
+ * Most recent 7:00 AM scheduled needs-response window: the prior morning
+ * through the latest 7:00 AM in TIMEZONE. On Saturday afternoon this is
+ * Friday 7:00 AM through Saturday 7:00 AM.
+ */
+function getScheduledNeedsResponseRange() {
+  const now = DateTime.now().setZone(TIMEZONE);
+  let end = now.startOf('day').set({ hour: 7, minute: 0, second: 0, millisecond: 0 });
+  if (now < end) end = end.minus({ days: 1 });
+  const start = end.minus({ hours: 24 });
+  return {
+    createdAfter: start.toUTC().toISO(),
+    createdBefore: end.toUTC().toISO(),
+    historical: true,
+  };
+}
+
+/**
+ * Window for the client needs-response report.
+ * `opts.from` + `opts.to` pin an explicit range. `opts.window === 'scheduled'`
+ * uses the latest 7:00 AM window. Otherwise the trailing 24 hours.
+ */
+function resolveNeedsResponseRange(opts = {}) {
+  const fromRaw = opts.from != null ? String(opts.from).trim() : '';
+  const toRaw = opts.to != null ? String(opts.to).trim() : '';
+  if (fromRaw || toRaw) {
+    const start = parseNeedsResponseInstant(fromRaw);
+    const end = parseNeedsResponseInstant(toRaw);
+    if (!start || !end) {
+      throw new Error('Needs-response window requires valid from and to times.');
+    }
+    if (end <= start) {
+      throw new Error('Needs-response window end must be after the start.');
+    }
+    return {
+      createdAfter: start.toUTC().toISO(),
+      createdBefore: end.toUTC().toISO(),
+      historical: true,
+    };
+  }
+  if (String(opts.window || '').trim().toLowerCase() === 'scheduled') {
+    return getScheduledNeedsResponseRange();
+  }
+  return { ...getTrailing24HoursRange(), historical: false };
+}
+
 /** Trailing N days for ad-hoc sentiment runs (manual admin trigger). */
 function getTrailingDaysRange(days) {
   const n = Math.max(1, Math.floor(Number(days) || 7));
@@ -3906,23 +3966,40 @@ function buildMissedClientCallEmailHtml(rangeLabel, missedRows, callbackRows, sm
  * case number), and surfaces clients the firm still owes a response:
  * missed / Sona calls, firm-owed callbacks, and inbound texts needing action.
  */
-async function runMissedClientCallReport() {
-  const { createdAfter, createdBefore } = getTrailing24HoursRange();
+async function runMissedClientCallReport(opts = {}) {
+  const range = resolveNeedsResponseRange(opts);
+  const { createdAfter, createdBefore } = range;
+  // A catch-up run ends in the past. Pull through now so a later staff reply
+  // or connected call can still clear an item from that window.
+  const fetchBefore = range.historical
+    ? DateTime.now().toUTC().toISO()
+    : createdBefore;
+  const windowEndMs = Date.parse(createdBefore);
+  const inReportWindow = (ts) => {
+    if (!range.historical) return true;
+    const t = Date.parse(ts);
+    return Number.isFinite(t) && t <= windowEndMs;
+  };
   const a = DateTime.fromISO(createdAfter, { zone: 'utc' }).setZone(TIMEZONE);
   const b = DateTime.fromISO(createdBefore, { zone: 'utc' }).setZone(TIMEZONE);
   const rangeLabel = `${a.toFormat("LLL d, h:mm a")} – ${b.toFormat("LLL d, h:mm a")}`;
 
   console.log(`\n${'═'.repeat(52)}`);
-  console.log('  Client Needs Response Report (trailing 24h)');
+  console.log(range.historical
+    ? '  Client Needs Response Report (selected window)'
+    : '  Client Needs Response Report (trailing 24h)');
   console.log(`  Window: ${rangeLabel} (${TIMEZONE})`);
+  if (range.historical) {
+    console.log('  Later staff replies through now can still clear these items.');
+  }
   console.log('═'.repeat(52));
 
-  console.log('\n[1/4] Fetching Quo calls + texts (all lines, trailing 24h)...');
+  console.log('\n[1/4] Fetching Quo calls + texts (all lines)...');
   const [{ callData }, contactMap] = await Promise.all([
     runExport({
       apiKey: firmCtx().quoApiKey,
       createdAfter,
-      createdBefore,
+      createdBefore: fetchBefore,
       weeklyCommunications: true,
       includeMessages: true,
       // Pull transcripts so the LLM can decide whether the firm owes each client a
@@ -3954,7 +4031,7 @@ async function runMissedClientCallReport() {
   // return/transfer calls that Quo Router still posts to Slack.
   const mergedCalls = await enrichMissedCallsFromLedger(
     callData || [],
-    { createdAfter, createdBefore },
+    { createdAfter, createdBefore: fetchBefore },
     contactMap
   );
   const allCalls = mergedCalls.filter((r) => r.recordType === 'call' || !r.recordType);
@@ -4034,7 +4111,10 @@ async function runMissedClientCallReport() {
     // or Sona-handled (not completed) inbound. If the last call was completed
     // (client got through) or outbound (we dialed back from any line), there's
     // nothing outstanding — regardless of earlier misses.
-    const lastCall = group[group.length - 1];
+    // Catch-up windows judge "last call" as of the window end, then still let
+    // a later connected call clear it.
+    const windowCalls = range.historical ? group.filter((c) => inReportWindow(c.timestamp)) : group;
+    const lastCall = windowCalls[windowCalls.length - 1];
     if (!lastCall) continue;
     if (isConnectedHumanCall(lastCall)) continue;
     if (!isMissedInboundCall(lastCall)) continue;
@@ -4082,6 +4162,7 @@ async function runMissedClientCallReport() {
       // group is already sorted ascending by the outstanding loop above.
       let convCall = null;
       for (let i = group.length - 1; i >= 0; i--) {
+        if (!inReportWindow(group[i].timestamp)) continue;
         if (callClassifyText(group[i])) { convCall = group[i]; break; }
       }
       if (!convCall) continue; // nothing to classify (pure missed call, no transcript)
@@ -4177,7 +4258,16 @@ async function runMissedClientCallReport() {
       if (outstandingKeys.has(key)) continue;
       const clientAnchor = group.find((c) => isClientContactName(c.contact));
       if (!clientAnchor) continue;
-      const sms = findLatestUnclearedInboundSms(group);
+      const smsGroup = range.historical
+        ? group.filter((ev) => {
+            if (ev.recordType !== 'sms') return true;
+            if (inReportWindow(ev.timestamp)) return true;
+            // Keep later staff texts so a reply after the window still clears it.
+            return !isIncomingDirection(ev.direction);
+          })
+        : group;
+      const sms = findLatestUnclearedInboundSms(smsGroup);
+      if (sms && range.historical && !inReportWindow(sms.timestamp)) continue;
       if (!sms) continue;
       const caseId = extractTrailingCaseDigitsFromClientKey(clientAnchor.contact);
       if (laterConnectedCall(callsForCaseNumber(byPhone, caseId), sms.timestamp)) continue;
@@ -5612,6 +5702,96 @@ function lookupAvailabilityCount(name, index) {
   return 0;
 }
 
+function availabilityEventLine(event) {
+  const snap = Array.isArray(event?.staffSnapshot)
+    ? event.staffSnapshot
+    : (Array.isArray(event?.staff_snapshot) ? event.staff_snapshot : []);
+  const hit = snap.find((row) => row && row.phoneLineLabel);
+  return hit ? String(hit.phoneLineLabel).trim() : '';
+}
+
+function availabilityIgnoredLines() {
+  const ctx = firmCtx();
+  return [
+    ...(ctx.statsIgnoreIncomingInboxes || []),
+    ...(ctx.statsExcludeInboxes || []),
+    ...(ctx.statsTransferInboxes || []),
+  ];
+}
+
+/**
+ * Keep Available Missed on the same incoming lines as the missed-call KPI:
+ * ignore auto-forward / transfer inboxes and lines dropped from Call Stats.
+ * Recount person × event from the events that remain.
+ */
+function filterAvailabilityMissesForCallStats(data, ignoredLines = availabilityIgnoredLines()) {
+  if (!data || !Array.isArray(data.events)) return data;
+  const ignore = new Set(
+    (ignoredLines || []).map((s) => String(s).trim().toLowerCase()).filter(Boolean)
+  );
+  const events = data.events.filter((event) => {
+    const line = availabilityEventLine(event).toLowerCase();
+    return !(line && ignore.has(line));
+  });
+
+  const byUser = new Map();
+  const ensureUser = (uid, snapshot) => {
+    const id = String(uid || '');
+    if (!id) return null;
+    const snap = (snapshot || []).find((s) => s.slackUserId === id);
+    let cur = byUser.get(id);
+    if (!cur) {
+      cur = { slackUserId: id, name: snap?.name || id, count: 0, onDuty: false };
+      byUser.set(id, cur);
+    }
+    if (snap?.name) cur.name = snap.name;
+    return cur;
+  };
+
+  let availableButDidNotAnswerCount = 0;
+  let eventsWithAvailableStaff = 0;
+  for (const row of events) {
+    const snapshot = row.staffSnapshot || row.staff_snapshot || [];
+    const duty = Array.isArray(row.dutySlackUserIds)
+      ? row.dutySlackUserIds
+      : (Array.isArray(row.duty_slack_user_ids) ? row.duty_slack_user_ids : null);
+    const availableRaw = Array.isArray(row.availableSlackUserIds)
+      ? row.availableSlackUserIds
+      : (Array.isArray(row.available_slack_user_ids) ? row.available_slack_user_ids : []);
+    const dutySet = duty?.length ? new Set(duty.map(String)) : null;
+    const available = dutySet
+      ? availableRaw.filter((uid) => dutySet.has(String(uid)))
+      : availableRaw;
+    if (duty?.length) {
+      for (const uid of duty) {
+        const cur = ensureUser(uid, snapshot);
+        if (cur) cur.onDuty = true;
+      }
+    }
+    if (available.length) {
+      eventsWithAvailableStaff += 1;
+      availableButDidNotAnswerCount += available.length;
+    }
+    for (const uid of available) {
+      const cur = ensureUser(uid, snapshot);
+      if (!cur) continue;
+      cur.count += 1;
+      if (dutySet) cur.onDuty = true;
+    }
+  }
+
+  return {
+    ...data,
+    events,
+    eventCount: events.length,
+    eventsWithAvailableStaff,
+    availableButDidNotAnswerCount,
+    byUser: [...byUser.values()].sort(
+      (a, b) => b.count - a.count || Number(b.onDuty) - Number(a.onDuty) || String(a.name).localeCompare(String(b.name))
+    ),
+  };
+}
+
 /** Attach availableMissed (+ prev) onto userRows; append phone-staff-only people. */
 function mergeAvailabilityIntoUserRows(userRows, curMisses, prevMisses) {
   const curUsers = consolidateAvailabilityByUser(curMisses?.byUser);
@@ -6417,8 +6597,12 @@ async function runDailyCallStatsReport(opts = {}) {
   if (availabilityConfigured) {
     try {
       console.log('\n[2b/3] Fetching available-missed counts from quo-router...');
-      curMisses = await fetchAvailabilityMisses(cur.createdAfter, cur.createdBefore);
-      prevMisses = await fetchAvailabilityMisses(prev.createdAfter, prev.createdBefore);
+      curMisses = filterAvailabilityMissesForCallStats(
+        await fetchAvailabilityMisses(cur.createdAfter, cur.createdBefore)
+      );
+      prevMisses = filterAvailabilityMissesForCallStats(
+        await fetchAvailabilityMisses(prev.createdAfter, prev.createdBefore)
+      );
       console.log(
         `  Available missed (person×event): ${curMisses?.availableButDidNotAnswerCount ?? 0}` +
           ` across ${curMisses?.eventsWithAvailableStaff ?? 0} event(s)` +
@@ -7448,10 +7632,16 @@ if (require.main === module) {
     const slot = slotFromFlag || slotFromPos;
     const hoursFlag = process.argv.indexOf('--hours');
     const hoursFromFlag = hoursFlag !== -1 ? process.argv[hoursFlag + 1] : undefined;
+    const fromFlag = process.argv.indexOf('--from');
+    const toFlag = process.argv.indexOf('--to');
+    const windowFlag = process.argv.indexOf('--window');
     runForAllFirms(run, {
       ...(firmId ? { firmId } : {}),
       ...(slot ? { slot } : {}),
       ...(hoursFromFlag ? { hours: hoursFromFlag } : {}),
+      ...(fromFlag !== -1 ? { from: process.argv[fromFlag + 1] } : {}),
+      ...(toFlag !== -1 ? { to: process.argv[toFlag + 1] } : {}),
+      ...(windowFlag !== -1 ? { window: process.argv[windowFlag + 1] } : {}),
     }).catch((err) => {
       console.error('\nError:', err.response?.data || err.message);
       process.exit(1);

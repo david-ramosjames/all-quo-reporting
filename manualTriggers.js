@@ -217,7 +217,14 @@ function buildIndexHtml(message, email) {
       <button type="button" data-job="daily">Run daily lead report + CSV</button>
       <button type="button" data-job="weekly">Run client sentiment (uses selected time frame · summaries + SMS)</button>
       <button type="button" data-job="monthly">Run monthly client newsletter ideas (30 days · summaries)</button>
-      <button type="button" data-job="missed">Run missed client call report (trailing 24h · clients only)</button>
+      <div class="field">
+        <label for="missed-window">Callback report window</label>
+        <select id="missed-window">
+          <option value="trailing" selected>Trailing 24 hours</option>
+          <option value="scheduled">Last 7:00 AM window (previous day 7:00 AM – 7:00 AM)</option>
+        </select>
+      </div>
+      <button type="button" data-job="missed">Run missed client call report (clients only · callbacks, missed/Sona, texts)</button>
       <button type="button" data-job="review">Run Review Intelligence (trailing 24h · Google review candidates → Slack)</button>
       <button type="button" data-job="language">Run Client Language Report (transcripts · EN/ES/both → Sheet + CSV)</button>
       <button type="button" data-job="marketing">Run Intake Marketing Insights (intake calls · targeting &amp; messaging → email + CSV)</button>
@@ -308,6 +315,9 @@ function buildIndexHtml(message, email) {
     }
     if (job === 'handlers') {
       options.hours = parseInt(document.getElementById('handlers-hours').value, 10) || 24;
+    }
+    if (job === 'missed') {
+      options.window = document.getElementById('missed-window').value || 'trailing';
     }
     clearPoll();
     setStatus('Starting…');
@@ -1027,6 +1037,24 @@ function startManualTriggerServer(opts) {
             return;
           }
           options.slot = slot;
+        }
+        if (job === 'missed') {
+          const windowName = String(rawOptions.window || 'trailing').trim().toLowerCase();
+          if (!['trailing', 'scheduled'].includes(windowName)) {
+            sendJson(res, 400, { error: 'options.window must be trailing or scheduled' });
+            return;
+          }
+          options.window = windowName;
+          if (rawOptions.from || rawOptions.to) {
+            const from = String(rawOptions.from || '').trim();
+            const to = String(rawOptions.to || '').trim();
+            if (!from || !to) {
+              sendJson(res, 400, { error: 'options.from and options.to are both required' });
+              return;
+            }
+            options.from = from;
+            options.to = to;
+          }
         }
         if (job === 'handlers') {
           const hours = parseInt(rawOptions.hours, 10);
