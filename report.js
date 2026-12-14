@@ -6235,6 +6235,57 @@ function callStatsWindows(slotId, now = DateTime.now().setZone(TIMEZONE)) {
   };
 }
 
+// Case Tracker's Trophy Room belongs to RJL only. Reporting and Router use
+// different firm IDs. Never publish the overlapping "today so far" windows.
+async function saveTrophyCallStats(win, userRows, curMisses, availabilityConfigured) {
+  if (win.slot.window !== 'prior_day' || firmCtx().id !== 'ramos-james') return;
+  const day = win.dayStart.toISODate();
+  const cfg = caseTrackerWriteConfig();
+  if (!cfg || QUO_ROUTER_FIRM_ID !== 'ramosjames') {
+    throw new Error('Check the Case Tracker writer and Router firm ID');
+  }
+  const available = availabilityConfigured && curMisses?.firmId === QUO_ROUTER_FIRM_ID &&
+    Array.isArray(curMisses.byUser);
+  // Link the roster only for identity and zero-miss shifts. All counts come
+  // from the final By User table, after filtering and merging shared seats.
+  const links = new Map(consolidateAvailabilityByUser(available ? curMisses.byUser : [])
+    .map(u => [availabilityCanonicalName(u.name), u]));
+  const body = JSON.stringify({
+    firm_id: QUO_ROUTER_FIRM_ID,
+    report_day: day,
+    report_window: win.slot.window,
+    reported_at: new Date().toISOString(),
+    availability_complete: available,
+    staff: userRows.map(u => {
+      const link = links.get(availabilityCanonicalName(u.name));
+      return {
+        name: u.name, slackUserId: link?.slackUserId,
+        answered: u.answered, messages: u.messages,
+        availableMissed: available ? (u.availableMissed || 0) : null,
+        onDuty: Boolean(u.onDuty || link?.onDuty),
+      };
+    }),
+  });
+  const url = cfg.baseUrl + '/rest/v1/trophy_quo_daily_reports?on_conflict=firm_id,report_day';
+  // Retry only the idempotent write. The email has already been sent.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { ...cfg.headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body, signal: AbortSignal.timeout(10000),
+    }).catch(() => null);
+    if (response?.ok) {
+      console.log(`  Trophy Room: saved final call stats for ${day} (${userRows.length} rows).`);
+      return;
+    }
+    const status = response?.status;
+    if (attempt === 2 || (status && status < 500 && status !== 408 && status !== 429)) {
+      throw new Error(status ? 'Supabase status ' + status : 'Supabase request failed');
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+}
+
 /**
  * Call stats email — incoming-call-outcomes + per-user table. `opts.slot` is
  * morning (prior calendar day), midday, or afternoon (today so far through the
@@ -6520,6 +6571,9 @@ async function runDailyCallStatsReport(opts = {}) {
     console.log(
       `\n  Sent ${win.title} [${slotId}${weekendCoverage ? ', weekend coverage' : ''}] to: ${recipients.join(', ')}`
     );
+    await saveTrophyCallStats(win, userRows, curMisses, availabilityConfigured).catch(err => {
+      console.error(`  Trophy Room: failed to save call stats for ${win.dayStart.toISODate()}: ${err.message}`);
+    });
   }
 
   console.log(`\n${'═'.repeat(52)}`);
